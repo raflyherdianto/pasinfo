@@ -473,7 +473,7 @@
                   {{ item.waktu_update || item.waktu }}
                 </td>
                 <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-semibold space-x-1">
-                  <router-link :to="{ name: 'berita', params: { id: item.id } }" class="p-2 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg inline-flex items-center transition" title="Lihat Detail Berita">
+                  <router-link v-if="item.status === 'published'" :to="{ name: 'berita', params: { id: item.id } }" class="p-2 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg inline-flex items-center transition" title="Lihat Detail Berita">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path>
@@ -1003,10 +1003,16 @@
                 <select v-model="newsForm.status" class="w-full px-3.5 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-blue-500 text-sm bg-white font-medium">
                   <option value="draft">Draft</option>
                   <option value="pending">Review (Pending)</option>
-                  <option value="revision">Revisi</option>
-                  <option value="published">Rilis (Published)</option>
+                  <option value="revision" :disabled="!['pending', 'revision'].includes(newsOriginalStatus)">Revisi</option>
+                  <option value="published" :disabled="!['pending', 'published'].includes(newsOriginalStatus)">Setujui & Terbitkan</option>
                 </select>
+                <p v-if="!['pending', 'published'].includes(newsOriginalStatus)" class="mt-1 text-xs text-gray-500">Simpan sebagai Review terlebih dahulu sebelum menyetujui penerbitan.</p>
               </div>
+            </div>
+
+            <div v-if="newsForm.status === 'revision' && newsOriginalStatus === 'pending'">
+              <label for="news-review-message" class="block text-sm font-semibold text-gray-700 mb-1">Alasan Revisi</label>
+              <textarea id="news-review-message" v-model="newsForm.message" rows="3" placeholder="Jelaskan perbaikan yang perlu dilakukan penulis..." class="w-full px-3.5 py-2 border border-gray-200 rounded-xl text-sm" required></textarea>
             </div>
 
             <div>
@@ -1312,12 +1318,14 @@ const categoryForm = ref({
 });
 
 const showNewsEditModal = ref(false);
+const newsOriginalStatus = ref('draft');
 const editNewsImageInputRef = ref<HTMLInputElement | null>(null);
 const newsForm = ref({
   id: 0,
   title: '',
   category_id: 0,
-  status: 'published',
+  status: 'draft',
+  message: '',
   content: '',
   images: [] as string[],
   image_captions: [] as string[]
@@ -1417,7 +1425,7 @@ const fetchStats = async () => {
     const [uRes, cRes, nRes] = await Promise.all([
       fetch('http://localhost:8080/api/v1/users', { headers: getHeaders() }),
       fetch('http://localhost:8080/api/v1/categories'),
-      fetch('http://localhost:8080/api/v1/news')
+      fetch('http://localhost:8080/api/v1/news/all', { headers: getHeaders() })
     ]);
     const uJson = await uRes.json();
     const cJson = await cRes.json();
@@ -1466,7 +1474,7 @@ const fetchCategories = async () => {
 
 const fetchNews = async () => {
   try {
-    const res = await fetch('http://localhost:8080/api/v1/news');
+    const res = await fetch('http://localhost:8080/api/v1/news/all', { headers: getHeaders() });
     const data = await res.json();
     if (data.success) {
       newsList.value = data.data || [];
@@ -1489,8 +1497,7 @@ const totalViews = computed(() => {
 });
 
 const mostReadNews = computed(() => {
-  if (newsList.value.length === 0) return null;
-  return [...newsList.value].sort((a, b) => (b.views || 0) - (a.views || 0))[0];
+  return newsList.value.filter(item => item.status === 'published').sort((a, b) => (b.views || 0) - (a.views || 0))[0] || null;
 });
 
 
@@ -2132,11 +2139,13 @@ const openEditNewsModal = (item: any) => {
     itemCaptions.push('');
   }
 
+  newsOriginalStatus.value = item.status || 'draft';
   newsForm.value = {
     id: item.id,
     title: item.judul || '',
     category_id: catObj ? (catObj.ID || catObj.id) : (item.category_id || 0),
-    status: item.status || 'published',
+    status: newsOriginalStatus.value,
+    message: '',
     content: item.konten || '',
     images: itemImages,
     image_captions: itemCaptions
@@ -2195,6 +2204,10 @@ const removeNewsImage = (index: number) => {
 };
 
 const saveNewsEdit = async () => {
+  if (newsForm.value.status === 'revision' && newsOriginalStatus.value === 'pending' && !newsForm.value.message.trim()) {
+    Swal.fire('Alasan Revisi Wajib Diisi', 'Jelaskan perbaikan yang perlu dilakukan penulis.', 'warning');
+    return;
+  }
   if (!newsForm.value.title || !newsForm.value.content) {
     Swal.fire('Error', 'Judul dan Konten berita wajib diisi!', 'error');
     return;
@@ -2209,6 +2222,7 @@ const saveNewsEdit = async () => {
         content: newsForm.value.content,
         category_id: Number(newsForm.value.category_id),
         status: newsForm.value.status,
+        message: newsForm.value.message,
         images: newsForm.value.images,
         image_captions: newsForm.value.image_captions
       })

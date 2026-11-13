@@ -17,6 +17,12 @@
         </div>
       </div>
 
+      <div v-else-if="newsError" role="alert" class="bg-white rounded-xl border border-gray-200 p-6 text-center mb-12">
+        <h3 class="text-xl font-bold text-gray-800">Berita Gagal Dimuat</h3>
+        <p class="mt-2 text-gray-600">{{ newsError }}</p>
+        <button type="button" @click="fetchHomeNews" class="mt-4 min-h-11 px-4 py-2 rounded-lg bg-blue-700 text-white font-semibold hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">Muat Ulang Berita</button>
+      </div>
+
       <!-- Empty State for Main Section -->
       <div v-else-if="featuredNews.length === 0" class="bg-white rounded-3xl border border-gray-100 shadow-sm p-10 sm:p-16 text-center my-6 max-w-2xl mx-auto flex flex-col items-center justify-center">
         <div class="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mb-4">
@@ -328,38 +334,21 @@
       </div>
 
       <!-- Section Pasinfo Jelajah -->
-      <section id="pasinfo-jelajah" class="mb-8 bg-white py-8 sm:py-10 scroll-mt-24" aria-labelledby="jelajah-heading">
-        <header class="mb-8 text-center">
-          <h2 id="jelajah-heading" class="text-3xl font-bold text-gray-900">Pasinfo Jelajah</h2>
-          <p class="mx-auto mt-2 max-w-2xl text-sm text-gray-600 sm:text-base">
-            Temukan destinasi, kuliner, budaya, dan acara pilihan di Pasuruan.
-          </p>
+      <section id="pasinfo-jelajah" class="bg-white rounded-xl shadow-md p-8 mb-8 scroll-mt-24" aria-labelledby="jelajah-heading">
+        <header class="text-center mb-8">
+          <h2 id="jelajah-heading" class="text-3xl font-extrabold text-blue-900 mb-2">Pasinfo Jelajah</h2>
+          <p class="text-gray-600">Ingin mengenal Pasuruan lebih dalam?</p>
         </header>
-
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 md:gap-6">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-6">
           <router-link
             v-for="item in jelajahItems"
             :key="item.name"
             :to="item.path"
-            class="group flex min-w-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white transition duration-300 hover:-translate-y-1 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            class="relative rounded-lg overflow-hidden group cursor-pointer aspect-square focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
           >
-            <div class="h-48 w-full shrink-0 overflow-hidden bg-gray-200">
-              <img
-                :src="item.image"
-                :alt="item.alt"
-                loading="lazy"
-                class="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-              />
-            </div>
-            <div class="relative flex flex-1 flex-col p-5">
-              <span :class="['absolute -top-3.5 left-5 inline-flex items-center rounded-full px-3 py-1 text-xs font-bold text-white ring-2 ring-white', item.badgeClass]">
-                {{ item.name }}
-              </span>
-              <h3 class="mt-2 text-lg font-bold text-gray-900">{{ item.title }}</h3>
-              <p class="mt-2 text-sm leading-relaxed text-gray-600">{{ item.description }}</p>
-              <span class="mt-auto flex items-center gap-1 pt-4 text-sm font-bold text-blue-800 group-hover:text-blue-700">
-                {{ item.linkLabel }} <span aria-hidden="true">→</span>
-              </span>
+            <img :src="item.image" :alt="item.alt" loading="lazy" class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110" />
+            <div class="absolute inset-0 bg-black/55 group-hover:bg-black/50 transition-colors duration-300 flex items-center justify-center">
+              <span class="text-white font-bold text-xl drop-shadow-md">{{ item.name }}</span>
             </div>
           </router-link>
         </div>
@@ -433,6 +422,7 @@ const formatDateOnly = (waktuStr?: string): string => {
 const featuredNews = ref<any[]>([])
 const latestNews = ref<any[]>([])
 const loadingNews = ref(true)
+const newsError = ref('')
 
 const currentSlide = ref(0)
 let sliderInterval: any = null
@@ -496,28 +486,37 @@ const fetchHomeAds = async () => {
   }
 }
 
-onMounted(async () => {
-  scrollToRequestedSection()
-  fetchHomeAds()
+const fetchHomeNews = async () => {
   loadingNews.value = true
+  newsError.value = ''
+  stopAutoSlider()
   try {
     const response = await fetch('http://localhost:8080/api/v1/news')
     const result = await response.json()
-    if (result.success && result.data) {
-      featuredNews.value = result.data.slice(0, 6)
-      latestNews.value = result.data.slice(6, 12)
-
-      categoryNews.value.lokal    = result.data.filter((n: any) => n.kategori && n.kategori.toLowerCase() === 'lokal').slice(0, 4)
-      categoryNews.value.nasional = result.data.filter((n: any) => n.kategori && n.kategori.toLowerCase() === 'nasional').slice(0, 4)
-      categoryNews.value.politik  = result.data.filter((n: any) => n.kategori && n.kategori.toLowerCase() === 'politik').slice(0, 4)
-
-      startAutoSlider()
+    if (!response.ok || !result.success || !Array.isArray(result.data)) {
+      throw new Error('Berita belum dapat diambil. Silakan muat ulang.')
     }
+    featuredNews.value = result.data.slice(0, 6)
+    latestNews.value = result.data.slice(0, 6)
+    currentSlide.value = 0
+
+    categoryNews.value.lokal    = result.data.filter((n: any) => n.kategori && n.kategori.toLowerCase() === 'lokal').slice(0, 4)
+    categoryNews.value.nasional = result.data.filter((n: any) => n.kategori && n.kategori.toLowerCase() === 'nasional').slice(0, 4)
+    categoryNews.value.politik  = result.data.filter((n: any) => n.kategori && n.kategori.toLowerCase() === 'politik').slice(0, 4)
+
+    startAutoSlider()
   } catch (err) {
     console.error('Failed to fetch news:', err)
+    newsError.value = 'Berita belum dapat diambil. Periksa koneksi lalu muat ulang.'
   } finally {
     loadingNews.value = false
   }
+}
+
+onMounted(() => {
+  scrollToRequestedSection()
+  fetchHomeAds()
+  fetchHomeNews()
 })
 
 watch(

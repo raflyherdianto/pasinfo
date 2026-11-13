@@ -830,9 +830,8 @@ const fetchBerita = async () => {
           .slice(0, 6)
       }
 
-      latestNews.value = [...allNews]
+      latestNews.value = allNews
         .filter(n => n.id !== Number(props.id))
-        .sort((a, b) => b.id - a.id)
         .slice(0, 6)
 
       popularNews.value = [...allNews]

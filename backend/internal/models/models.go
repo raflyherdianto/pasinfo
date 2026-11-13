@@ -10,7 +10,7 @@ type User struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	Name       string    `json:"name"`
 	Email      string    `json:"email" gorm:"unique"`
-	Password   string    `json:"-"` // Not returning password in JSON
+	Password   string    `json:"-"`    // Not returning password in JSON
 	Role       string    `json:"role"` // "member", "penulis", "editor", "admin"
 	Phone      string    `json:"phone"`
 	Provinsi   string    `json:"provinsi"`
@@ -24,24 +24,25 @@ type User struct {
 }
 
 type News struct {
-	ID         uint        `gorm:"primaryKey" json:"id"`
-	CreatedAt  time.Time   `json:"created_at"`
-	UpdatedAt  time.Time   `json:"updated_at"`
-	Title      string      `json:"judul"`
-	CategoryID uint        `json:"category_id"`
-	Category   Category    `json:"kategori" gorm:"foreignKey:CategoryID"`
-	Content    string      `json:"konten"`
-	ProvinceID string      `json:"province_id"`
-	RegencyID  string      `json:"regency_id"`
-	DistrictID string      `json:"district_id"`
-	VillageID  string      `json:"village_id"`
-	Images     []NewsImage `json:"images" gorm:"foreignKey:NewsID"`
-	AuthorID   uint        `json:"author_id"`
-	Author     User        `json:"penulis" gorm:"foreignKey:AuthorID"`
-	Views      int         `json:"views"`
-	Status     string      `json:"status" gorm:"default:'draft'"` // "draft", "pending", "revision", "published"
-	SourceURL  string      `json:"source_url" gorm:"uniqueIndex"` // URL asli artikel (untuk deduplication)
-	Source     string      `json:"source"`                        // nama sumber (misal: "Kompas", "NewsAPI")
+	ID          uint        `gorm:"primaryKey" json:"id"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	PublishedAt *time.Time  `json:"published_at,omitempty"`
+	Title       string      `json:"judul"`
+	CategoryID  uint        `json:"category_id"`
+	Category    Category    `json:"kategori" gorm:"foreignKey:CategoryID"`
+	Content     string      `json:"konten"`
+	ProvinceID  string      `json:"province_id"`
+	RegencyID   string      `json:"regency_id"`
+	DistrictID  string      `json:"district_id"`
+	VillageID   string      `json:"village_id"`
+	Images      []NewsImage `json:"images" gorm:"foreignKey:NewsID"`
+	AuthorID    uint        `json:"author_id"`
+	Author      User        `json:"penulis" gorm:"foreignKey:AuthorID"`
+	Views       int         `json:"views"`
+	Status      string      `json:"status" gorm:"default:'draft'"` // "draft", "pending", "revision", "published"
+	SourceURL   string      `json:"source_url" gorm:"uniqueIndex"` // URL asli artikel (untuk deduplication)
+	Source      string      `json:"source"`                        // nama sumber (misal: "Kompas", "NewsAPI")
 }
 
 // For returning formatted time in JSON like "10 menit", we can use a custom response struct or calculate on the frontend.
@@ -137,8 +138,8 @@ type Ad struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	Title       string    `json:"title"`
-	Slot        string    `json:"slot"`        // "header_top", "home_sidebar", "home_feed", "berita_inline", "berita_bottom", "wisata_banner"
-	ImageURL    string    `json:"image_url"`   // Direct URL or Base64 / upload path
+	Slot        string    `json:"slot"`      // "header_top", "home_sidebar", "home_feed", "berita_inline", "berita_bottom", "wisata_banner"
+	ImageURL    string    `json:"image_url"` // Direct URL or Base64 / upload path
 	RedirectURL string    `json:"redirect_url"`
 	Status      string    `json:"status" gorm:"default:'Aktif'"` // "Aktif", "Non-Aktif"
 }
@@ -158,4 +159,3 @@ func (VerifyOTP) TableName() string {
 
 // PasswordResetOTP is an alias for VerifyOTP for backward compatibility
 type PasswordResetOTP = VerifyOTP
-

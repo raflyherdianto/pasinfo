@@ -26,7 +26,7 @@ func CreateHistory(c *fiber.Ctx) error {
 
 	// Verify news exists
 	var news models.News
-	if err := database.DB.First(&news, req.NewsID).Error; err != nil {
+	if err := database.DB.Where("status = ?", "published").First(&news, req.NewsID).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"success": false, "message": "News not found"})
 	}
 
@@ -76,7 +76,8 @@ func GetMyHistories(c *fiber.Ctx) error {
 	activityType := c.Query("activity_type") // Optional filter
 
 	var histories []models.History
-	query := database.DB.Preload("News").Preload("News.Category").Preload("News.Images").Preload("News.Author").Where("user_id = ?", userID)
+	query := database.DB.Preload("News").Preload("News.Category").Preload("News.Images").Preload("News.Author").Where("user_id = ?", userID).
+		Where("news_id IN (?)", database.DB.Model(&models.News{}).Select("id").Where("status = ?", "published"))
 	if activityType != "" {
 		query = query.Where("activity_type = ?", activityType)
 	}
@@ -86,7 +87,7 @@ func GetMyHistories(c *fiber.Ctx) error {
 	}
 
 	// Format response to match frontend expectations
-	var formattedList []fiber.Map
+	formattedList := make([]fiber.Map, 0, len(histories))
 	for _, h := range histories {
 		// Prepare images
 		var imgList []string

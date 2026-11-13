@@ -51,6 +51,23 @@ wildan-projects/
 
 ---
 
+## Alur Publikasi Berita
+
+- Penulis dapat menyimpan berita sebagai `draft` atau mengirimkannya sebagai `pending` untuk review. Kedua status belum tampil di halaman publik.
+- Editor atau admin bertindak sebagai moderator: menyetujui berita `pending` menjadi `published`, atau mengembalikannya sebagai `revision` dengan alasan revisi.
+- Penulis hanya dapat mengubah berita miliknya yang berstatus `draft` atau `revision`, kemudian mengirim ulang untuk review. Penulis tidak dapat menerbitkan berita melalui API maupun mengubah berita yang sedang direview atau sudah terbit.
+- Beranda, kategori, pencarian, detail berita, dan riwayat pembaca hanya menampilkan berita `published`. Endpoint detail berita yang belum terbit mengembalikan HTTP 404.
+- Bagian **Berita Terbaru** mengambil enam berita terbit paling baru, termasuk ketika jumlah berita kurang dari tujuh. Urutan memakai waktu persetujuan (`published_at`); berita lama tanpa waktu persetujuan tetap memakai `created_at`.
+- Dashboard admin memakai `GET /api/v1/news/all` yang memerlukan autentikasi editor/admin agar draft dan antrian review tetap dapat dikelola. Antrean editor memakai `GET /api/v1/news/pending`, sedangkan riwayat penulis memakai `GET /api/v1/news/mine`.
+- Startup backend menambahkan kolom `published_at` melalui AutoMigrate. Perbaikan ini tidak mengubah status berita lama atau menerbitkan draft secara otomatis. Berita lama yang sudah telanjur berstatus `published` perlu diperiksa moderator jika belum pernah diverifikasi.
+
+Pengujian regresi backend menggunakan SQLite sementara, tanpa mengubah database aplikasi:
+
+```bash
+cd backend
+go test ./internal/routes -run '^TestNews' -count=1
+```
+
 ## 🚀 Instalasi & Jalankan Secara Lokal
 
 ### Prasyarat

@@ -7,23 +7,39 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 	"wildan-news-backend/internal/database"
 	"wildan-news-backend/internal/models"
 	"wildan-news-backend/internal/utils"
 )
 
 func GetNews(c *fiber.Ctx) error {
+	return listNews(c, true)
+}
+
+func GetAllNews(c *fiber.Ctx) error {
+	return listNews(c, false)
+}
+
+func listNews(c *fiber.Ctx, publishedOnly bool) error {
 	var news []models.News
-	query := database.DB.Preload("Author").Preload("Category").Preload("Images").Order("created_at desc")
-	
+	query := database.DB.Preload("Author").Preload("Category").Preload("Images")
+	if publishedOnly {
+		query = query.Where("status = ?", "published").Order("COALESCE(published_at, created_at) DESC").Order("id DESC")
+	} else {
+		query = query.Order("created_at DESC").Order("id DESC")
+	}
+
 	q := c.Query("q")
 	if q != "" {
 		query = query.Where("LOWER(title) LIKE ?", "%"+strings.ToLower(q)+"%")
 	}
-	
-	query.Find(&news)
 
-	var response []models.NewsResponse
+	if err := query.Find(&news).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to fetch news"})
+	}
+
+	response := make([]models.NewsResponse, 0, len(news))
 	for _, n := range news {
 		var imgPaths []string
 		var imgCaptions []string
@@ -69,9 +85,13 @@ func GetNewsByCategory(c *fiber.Ctx) error {
 	}
 
 	var news []models.News
-	database.DB.Preload("Author").Preload("Category").Preload("Images").Where("category_id = ?", cat.ID).Order("created_at desc").Find(&news)
+	if err := database.DB.Preload("Author").Preload("Category").Preload("Images").
+		Where("category_id = ? AND status = ?", cat.ID, "published").
+		Order("COALESCE(published_at, created_at) DESC").Order("id DESC").Find(&news).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to fetch news"})
+	}
 
-	var response []models.NewsResponse
+	response := make([]models.NewsResponse, 0, len(news))
 	for _, n := range news {
 		var imgPaths []string
 		var imgCaptions []string
@@ -112,7 +132,7 @@ func GetNewsByCategory(c *fiber.Ctx) error {
 func GetNewsDetail(c *fiber.Ctx) error {
 	id := c.Params("id")
 	var n models.News
-	result := database.DB.Preload("Author").Preload("Category").Preload("Images").First(&n, id)
+	result := database.DB.Preload("Author").Preload("Category").Preload("Images").Where("status = ?", "published").First(&n, id)
 	if result.Error != nil {
 		return c.Status(404).JSON(fiber.Map{
 			"success": false,
@@ -120,9 +140,11 @@ func GetNewsDetail(c *fiber.Ctx) error {
 		})
 	}
 
-	// Increment views count
+	if err := database.DB.Model(&models.News{}).Where("id = ? AND status = ?", n.ID, "published").
+		UpdateColumn("views", gorm.Expr("views + 1")).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to update news views"})
+	}
 	n.Views++
-	database.DB.Model(&n).UpdateColumn("views", n.Views)
 
 	var imgPaths []string
 	var imgCaptions []string
@@ -199,7 +221,6 @@ func getRegencyName(regencyID string) string {
 	return "PASURUAN"
 }
 
-
 type CreateNewsRequest struct {
 	Title         string   `json:"title"`
 	Content       string   `json:"content"`
@@ -214,6 +235,73 @@ type CreateNewsRequest struct {
 	Status        string   `json:"status"`
 }
 
+func validateNewsChange(c *fiber.Ctx, news models.News, target, message string) *fiber.Error {
+	if target != "draft" && target != "pending" && target != "revision" && target != "published" {
+		return fiber.NewError(400, "Status berita tidak valid")
+	}
+
+	role, _ := c.Locals("role").(string)
+	if role == "penulis" {
+		userID, _ := c.Locals("user_id").(float64)
+		if news.AuthorID != uint(userID) {
+			return fiber.NewError(403, "Anda hanya dapat mengubah berita milik sendiri")
+		}
+		if target != "draft" && target != "pending" {
+			return fiber.NewError(403, "Berita harus diverifikasi editor sebelum diterbitkan")
+		}
+		if news.Status != "" && news.Status != "draft" && news.Status != "revision" {
+			return fiber.NewError(409, "Berita yang sedang direview atau sudah terbit tidak dapat diubah penulis")
+		}
+		return nil
+	}
+	if role != "editor" && role != "admin" {
+		return fiber.NewError(403, "Hanya editor atau admin yang dapat memoderasi berita")
+	}
+	if target != news.Status {
+		if target == "published" && news.Status != "pending" {
+			return fiber.NewError(409, "Hanya berita yang menunggu review dapat disetujui")
+		}
+		if target == "revision" {
+			if news.Status != "pending" {
+				return fiber.NewError(409, "Hanya berita yang menunggu review dapat dikembalikan untuk revisi")
+			}
+			if strings.TrimSpace(message) == "" {
+				return fiber.NewError(400, "Alasan revisi wajib diisi")
+			}
+		}
+	}
+	return nil
+}
+
+func setNewsStatus(news *models.News, status string) {
+	if status == "published" && news.Status != "published" {
+		now := time.Now()
+		news.PublishedAt = &now
+	} else if status != "published" {
+		news.PublishedAt = nil
+	}
+	news.Status = status
+}
+
+func replaceNewsImages(tx *gorm.DB, newsID uint, paths, captions []string) error {
+	if paths == nil {
+		return nil
+	}
+	if err := tx.Where("news_id = ?", newsID).Delete(&models.NewsImage{}).Error; err != nil {
+		return err
+	}
+	for i, path := range paths {
+		caption := ""
+		if i < len(captions) {
+			caption = captions[i]
+		}
+		if err := tx.Create(&models.NewsImage{NewsID: newsID, ImagePath: path, ImageCaption: caption}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func CreateNews(c *fiber.Ctx) error {
 	var req CreateNewsRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -223,15 +311,20 @@ func CreateNews(c *fiber.Ctx) error {
 	userIDFloat := c.Locals("user_id").(float64)
 	authorID := uint(userIDFloat)
 
-	// Validate Author ID exists in DB, fallback if token has stale ID
 	var authorUser models.User
 	if err := database.DB.First(&authorUser, authorID).Error; err != nil {
-		if err := database.DB.Where("role = ?", "penulis").First(&authorUser).Error; err != nil {
-			database.DB.First(&authorUser)
-		}
-		if authorUser.ID != 0 {
-			authorID = authorUser.ID
-		}
+		return c.Status(401).JSON(fiber.Map{"success": false, "message": "Akun penulis tidak ditemukan, silakan masuk kembali"})
+	}
+
+	statusTarget := req.Status
+	if statusTarget == "" {
+		statusTarget = "draft"
+	}
+	if err := validateNewsChange(c, models.News{AuthorID: authorID}, statusTarget, ""); err != nil {
+		return c.Status(err.Code).JSON(fiber.Map{"success": false, "message": err.Message})
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "Judul berita wajib diisi"})
 	}
 
 	// Validate Category ID exists in DB, fallback to ID 1 if invalid
@@ -245,11 +338,6 @@ func CreateNews(c *fiber.Ctx) error {
 		if database.DB.First(&firstCat).Error == nil {
 			categoryID = firstCat.ID
 		}
-	}
-
-	statusTarget := req.Status
-	if statusTarget == "" {
-		statusTarget = "draft"
 	}
 
 	news := models.News{
@@ -266,25 +354,14 @@ func CreateNews(c *fiber.Ctx) error {
 		Source:     "Pasinfo",
 	}
 
-	if err := database.DB.Create(&news).Error; err != nil {
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&news).Error; err != nil {
+			return err
+		}
+		return replaceNewsImages(tx, news.ID, req.Images, req.ImageCaptions)
+	}); err != nil {
 		log.Printf("[CreateNews DB Error] %v", err)
-		return c.Status(500).JSON(fiber.Map{"success": false, "message": fmt.Sprintf("Failed to create news: %v", err)})
-	}
-
-	log.Printf("[CreateNews Request] news_id=%d Images count: %d, Captions count: %d", news.ID, len(req.Images), len(req.ImageCaptions))
-	for i, imgPath := range req.Images {
-		caption := ""
-		if i < len(req.ImageCaptions) {
-			caption = req.ImageCaptions[i]
-		}
-		img := models.NewsImage{
-			NewsID:       news.ID,
-			ImagePath:    imgPath,
-			ImageCaption: caption,
-		}
-		if err := database.DB.Create(&img).Error; err != nil {
-			log.Printf("[CreateNews Image Error] news_id=%d idx=%d: %v", news.ID, i, err)
-		}
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to create news"})
 	}
 
 	database.DB.Preload("Author").Preload("Category").Preload("Images").First(&news, news.ID)
@@ -348,8 +425,10 @@ func GetMyNews(c *fiber.Ctx) error {
 	userIDFloat := c.Locals("user_id").(float64)
 	userID := uint(userIDFloat)
 
-	var news []models.News
-	database.DB.Preload("Category").Preload("Images").Where("author_id = ?", userID).Order("created_at desc").Find(&news)
+	news := make([]models.News, 0)
+	if err := database.DB.Preload("Category").Preload("Images").Where("author_id = ?", userID).Order("created_at desc").Find(&news).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to fetch your news"})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
@@ -358,8 +437,10 @@ func GetMyNews(c *fiber.Ctx) error {
 }
 
 func GetPendingNews(c *fiber.Ctx) error {
-	var news []models.News
-	database.DB.Preload("Author").Preload("Category").Preload("Images").Where("status = ?", "pending").Order("created_at asc").Find(&news)
+	news := make([]models.News, 0)
+	if err := database.DB.Preload("Author").Preload("Category").Preload("Images").Where("status = ?", "pending").Order("created_at asc").Find(&news).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to fetch pending news"})
+	}
 
 	return c.JSON(fiber.Map{
 		"success": true,
@@ -368,7 +449,7 @@ func GetPendingNews(c *fiber.Ctx) error {
 }
 
 type UpdateStatusRequest struct {
-	Status  string `json:"status"` // "pending", "revision", "published", "draft"
+	Status  string `json:"status"`  // "pending", "revision", "published", "draft"
 	Message string `json:"message"` // Reason for revision or rejection
 }
 
@@ -384,16 +465,28 @@ func UpdateNewsStatus(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"success": false, "message": "News not found"})
 	}
 
-	oldStatus := news.Status
-	news.Status = req.Status
-	database.DB.Save(&news)
-
-	// Create Notification based on status change
-	userRole := ""
-	if r, ok := c.Locals("role").(string); ok {
-		userRole = r
+	if req.Status == "" {
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "Status berita wajib diisi"})
 	}
+	if err := validateNewsChange(c, news, req.Status, req.Message); err != nil {
+		return c.Status(err.Code).JSON(fiber.Map{"success": false, "message": err.Message})
+	}
+	oldStatus := news.Status
+	setNewsStatus(&news, req.Status)
+	if err := database.DB.Omit("Author", "Category", "Images").Save(&news).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to update news status"})
+	}
+	if oldStatus != news.Status {
+		notifyNewsStatusChange(c, news, req.Message)
+	}
+	return c.JSON(fiber.Map{
+		"success": true,
+		"message": fmt.Sprintf("Status changed from %s to %s", oldStatus, news.Status),
+	})
+}
 
+func notifyNewsStatusChange(c *fiber.Ctx, news models.News, message string) {
+	userRole, _ := c.Locals("role").(string)
 	categoryName := news.Category.Name
 	if categoryName == "" {
 		var cat models.Category
@@ -401,7 +494,7 @@ func UpdateNewsStatus(c *fiber.Ctx) error {
 		categoryName = cat.Name
 	}
 
-	if (userRole == "penulis" || userRole == "admin") && req.Status == "pending" {
+	if news.Status == "pending" {
 		// Notify editors
 		var editors []models.User
 		database.DB.Where("role IN ('editor', 'admin')").Find(&editors)
@@ -441,9 +534,9 @@ func UpdateNewsStatus(c *fiber.Ctx) error {
 			NewsID: &news.ID,
 			Type:   "info",
 		}
-		if req.Status == "revision" {
+		if news.Status == "revision" {
 			notif.Title = "Artikel Perlu Direvisi"
-			notif.Message = fmt.Sprintf("Artikel '%s' perlu revisi: %s", news.Title, req.Message)
+			notif.Message = fmt.Sprintf("Artikel '%s' perlu revisi: %s", news.Title, message)
 			notif.Type = "warning"
 
 			if news.Author.Email != "" {
@@ -452,9 +545,9 @@ func UpdateNewsStatus(c *fiber.Ctx) error {
 					if err := utils.SendNewsReviewRevisionEmail(authorEmail, authorName, title, cat, wibTime, notes); err != nil {
 						log.Printf("[Email Error] Failed to send revision email to author %s: %v", authorEmail, err)
 					}
-				}(news.Author.Email, news.Author.Name, news.Title, categoryName, req.Message)
+				}(news.Author.Email, news.Author.Name, news.Title, categoryName, message)
 			}
-		} else if req.Status == "published" {
+		} else if news.Status == "published" {
 			notif.Title = "Artikel Diterbitkan"
 			notif.Message = fmt.Sprintf("Selamat! Artikel '%s' telah disetujui dan diterbitkan.", news.Title)
 			notif.Type = "success"
@@ -465,19 +558,15 @@ func UpdateNewsStatus(c *fiber.Ctx) error {
 					if err := utils.SendNewsReviewApprovedEmail(authorEmail, authorName, title, cat, wibTime, notes); err != nil {
 						log.Printf("[Email Error] Failed to send approved email to author %s: %v", authorEmail, err)
 					}
-				}(news.Author.Email, news.Author.Name, news.Title, categoryName, req.Message)
+				}(news.Author.Email, news.Author.Name, news.Title, categoryName, message)
 			}
 		}
-		
+
 		if notif.Title != "" {
 			database.DB.Create(&notif)
 		}
 	}
 
-	return c.JSON(fiber.Map{
-		"success": true,
-		"message": fmt.Sprintf("Status changed from %s to %s", oldStatus, req.Status),
-	})
 }
 
 func DeleteNews(c *fiber.Ctx) error {
@@ -498,12 +587,12 @@ func DeleteNews(c *fiber.Ctx) error {
 			userName = adminUser.Name
 		}
 	}
-	
+
 	// Delete associated records first (cascade)
 	database.DB.Where("news_id = ?", news.ID).Delete(&models.NewsImage{})
 	database.DB.Where("news_id = ?", news.ID).Delete(&models.History{})
 	database.DB.Where("news_id = ?", news.ID).Delete(&models.Notification{})
-	
+
 	if err := database.DB.Delete(&news).Error; err != nil {
 		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to delete news: " + err.Error()})
 	}
@@ -519,7 +608,7 @@ func DeleteNews(c *fiber.Ctx) error {
 			}
 		}(news.Author.Email, news.Author.Name, news.Title, userName)
 	}
-	
+
 	return c.JSON(fiber.Map{"success": true, "message": "News deleted successfully"})
 }
 
@@ -555,6 +644,7 @@ type UpdateNewsRequest struct {
 	Images        []string `json:"images"`
 	ImageCaptions []string `json:"image_captions"`
 	Status        string   `json:"status"`
+	Message       string   `json:"message"`
 }
 
 func UpdateNews(c *fiber.Ctx) error {
@@ -573,48 +663,42 @@ func UpdateNews(c *fiber.Ctx) error {
 	}
 
 	userRole := c.Locals("role").(string)
-	if news.AuthorID != authorID && userRole != "admin" && userRole != "editor" {
-		return c.Status(403).JSON(fiber.Map{"success": false, "message": "Forbidden"})
+	targetStatus := req.Status
+	if targetStatus == "" {
+		targetStatus = news.Status
 	}
+	if err := validateNewsChange(c, news, targetStatus, req.Message); err != nil {
+		return c.Status(err.Code).JSON(fiber.Map{"success": false, "message": err.Message})
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		return c.Status(400).JSON(fiber.Map{"success": false, "message": "Judul berita wajib diisi"})
+	}
+	oldStatus := news.Status
 
 	news.Title = req.Title
 	news.Content = req.Content
-	news.CategoryID = req.CategoryID
+	if req.CategoryID != 0 {
+		news.CategoryID = req.CategoryID
+	}
 	news.ProvinceID = req.ProvinceID
 	news.RegencyID = req.RegencyID
 	news.DistrictID = req.DistrictID
 	news.VillageID = req.VillageID
-	
-	if req.Status != "" {
-		news.Status = req.Status
-	}
+	setNewsStatus(&news, targetStatus)
 
 	if news.SourceURL == "" {
 		news.SourceURL = fmt.Sprintf("manual-%d-%d", authorID, time.Now().UnixNano())
 		news.Source = "Pasinfo"
 	}
 
-	if err := database.DB.Save(&news).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to update news"})
-	}
-
-	log.Printf("[UpdateNews Request] news_id=%d Images count: %d, Captions count: %d", news.ID, len(req.Images), len(req.ImageCaptions))
-	if req.Images != nil {
-		database.DB.Where("news_id = ?", news.ID).Delete(&models.NewsImage{})
-		for i, imgPath := range req.Images {
-			caption := ""
-			if i < len(req.ImageCaptions) {
-				caption = req.ImageCaptions[i]
-			}
-			img := models.NewsImage{
-				NewsID:       news.ID,
-				ImagePath:    imgPath,
-				ImageCaption: caption,
-			}
-			if err := database.DB.Create(&img).Error; err != nil {
-				log.Printf("[UpdateNews Image Error] news_id=%d idx=%d: %v", news.ID, i, err)
-			}
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("Author", "Category", "Images").Save(&news).Error; err != nil {
+			return err
 		}
+		return replaceNewsImages(tx, news.ID, req.Images, req.ImageCaptions)
+	}); err != nil {
+		log.Printf("[UpdateNews DB Error] %v", err)
+		return c.Status(500).JSON(fiber.Map{"success": false, "message": "Failed to update news"})
 	}
 
 	database.DB.Preload("Author").Preload("Category").Preload("Images").First(&news, news.ID)
@@ -644,37 +728,8 @@ func UpdateNews(c *fiber.Ctx) error {
 		}(news.Author.Email, news.Author.Name, news.Title, categoryName, adminName)
 	}
 
-	if req.Status == "pending" {
-		var editors []models.User
-		database.DB.Where("role IN ('editor', 'admin')").Find(&editors)
-		for _, ed := range editors {
-			notif := models.Notification{
-				UserID:  ed.ID,
-				NewsID:  &news.ID,
-				Title:   "Artikel Baru Menunggu Review",
-				Message: fmt.Sprintf("%s mengajukan artikel '%s'", news.Author.Name, news.Title),
-				Type:    "info",
-			}
-			database.DB.Create(&notif)
-
-			if ed.Email != "" {
-				go func(edEmail, edName, authName, title, cat string) {
-					wibTime := utils.FormatWIB(time.Now())
-					if err := utils.SendNewsSubmittedEditorEmail(edEmail, edName, authName, title, cat, wibTime); err != nil {
-						log.Printf("[Email Error] Failed to send draft notice to editor %s: %v", edEmail, err)
-					}
-				}(ed.Email, ed.Name, news.Author.Name, news.Title, categoryName)
-			}
-		}
-
-		if news.Author.Email != "" {
-			go func(authorEmail, authName, title, cat string) {
-				wibTime := utils.FormatWIB(time.Now())
-				if err := utils.SendNewsSubmittedAuthorEmail(authorEmail, authName, title, cat, wibTime); err != nil {
-					log.Printf("[Email Error] Failed to send submission notice to author %s: %v", authorEmail, err)
-				}
-			}(news.Author.Email, news.Author.Name, news.Title, categoryName)
-		}
+	if oldStatus != news.Status {
+		notifyNewsStatusChange(c, news, req.Message)
 	}
 
 	return c.JSON(fiber.Map{
@@ -683,4 +738,3 @@ func UpdateNews(c *fiber.Ctx) error {
 		"data":    news,
 	})
 }
-

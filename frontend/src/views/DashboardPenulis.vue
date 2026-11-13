@@ -731,7 +731,7 @@ const handleNotifReadSync = (e: any) => {
 
 const statusConfig = {
   draft: { label: 'Draft', color: '#6b7280', icon: 'fa-pen' },
-  dikoreksi: { label: 'Dikoreksi Editor', color: '#ea580c', icon: 'fa-edit' },
+  dikoreksi: { label: 'Menunggu Review Editor', color: '#ea580c', icon: 'fa-edit' },
   revisi: { label: 'Perlu Revisi', color: '#dc2626', icon: 'fa-undo' },
   rilis: { label: 'Telah Rilis', color: '#16a34a', icon: 'fa-check-circle' }
 }
@@ -991,7 +991,9 @@ const handleSaveOrUpdate = async (statusTarget: string) => {
       Swal.fire({
         icon: 'success',
         title: 'Berhasil',
-        text: `Berita telah ${editingBeritaId.value ? 'diperbarui dan' : ''} ${statusTarget === 'pending' ? 'dikirim ke editor' : 'disimpan sebagai draft'}.`,
+        text: statusTarget === 'pending'
+          ? 'Berita telah dikirim untuk review. Berita baru tampil di halaman publik setelah disetujui editor atau admin.'
+          : 'Berita telah disimpan sebagai draft dan belum ditampilkan di halaman publik.',
         confirmButtonColor: '#2563eb'
       })
       fetchRiwayatBerita()

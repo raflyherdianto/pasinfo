@@ -84,6 +84,10 @@ func SetupRoutes(app *fiber.App) {
 		middleware.Protected(),
 		middleware.RoleMiddleware("penulis"),
 		handlers.GetMyNews)
+	api.Get("/news/all",
+		middleware.Protected(),
+		middleware.RoleMiddleware("editor", "admin"),
+		handlers.GetAllNews)
 	api.Get("/news/pending",
 		middleware.Protected(),
 		middleware.RoleMiddleware("editor", "admin"),
