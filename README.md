@@ -68,6 +68,12 @@ cd backend
 go test ./internal/routes -run '^TestNews' -count=1
 ```
 
+## Data Awal
+
+Saat startup, backend mengisi akun bawaan (admin, penulis, editor, member) hanya bila tabel `users` kosong, dan kategori bawaan hanya bila tabel `categories` kosong. Data yang sudah ada tidak diubah.
+
+`SEED_USER_PASSWORD` hanya dipakai saat akun bawaan dibuat. Setelah itu, ganti password lewat dashboard admin atau halaman lupa password.
+
 ## 🚀 Instalasi & Jalankan Secara Lokal
 
 ### Prasyarat

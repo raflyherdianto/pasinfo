@@ -126,20 +126,38 @@ func ConnectDB() {
 	SeedWilayah()
 }
 
+// SeedDatabase fills a new database with the default accounts and categories.
+// Tables that already have rows are left alone: this runs on every start, and the
+// rows belong to the admins and readers from then on.
 func SeedDatabase() {
-	// Hapus semua user selain email @pasuruaninfo.com
-	DB.Where("email NOT LIKE ?", "%@pasuruaninfo.com").Delete(&models.User{})
+	seedUsers()
+	seedCategories()
+}
 
-	log.Println("Checking database seed users...")
+func seedUsers() {
+	var count int64
+	if err := DB.Model(&models.User{}).Count(&count).Error; err != nil {
+		log.Printf("Failed to count users: %v\n", err)
+		return
+	}
+	if count > 0 {
+		log.Println("Users already seeded")
+		return
+	}
+
 	seedPassword := os.Getenv("SEED_USER_PASSWORD")
 	if seedPassword == "" {
 		if os.Getenv("APP_ENV") == "production" {
-			log.Println("[WARN] SEED_USER_PASSWORD is not set — skipping seed user password updates")
+			log.Println("[WARN] SEED_USER_PASSWORD is not set — skipping seed users")
 			return
 		}
 		seedPassword = "pasuruaninfo123"
 	}
-	hashedPassword, _ := bcrypt.GenerateFromPassword([]byte(seedPassword), bcrypt.DefaultCost)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(seedPassword), bcrypt.DefaultCost)
+	if err != nil {
+		log.Printf("Failed to hash SEED_USER_PASSWORD: %v\n", err)
+		return
+	}
 
 	users := []models.User{
 		{
@@ -172,26 +190,24 @@ func SeedDatabase() {
 		},
 	}
 
-	for _, u := range users {
-		var existing models.User
-		if err := DB.Where("email = ?", u.Email).First(&existing).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				if err := DB.Create(&u).Error; err != nil {
-					log.Printf("Failed to seed user %s: %v\n", u.Email, err)
-				} else {
-					log.Printf("Successfully seeded user: %s\n", u.Email)
-				}
-			}
-		} else {
-			existing.Password = string(hashedPassword)
-			if err := DB.Save(&existing).Error; err != nil {
-				log.Printf("Failed to update password for user %s: %v\n", u.Email, err)
-			} else {
-				log.Printf("Successfully updated seed password for user: %s\n", u.Email)
-			}
-		}
+	// One insert for all rows, so a failure leaves the table empty and the next start retries.
+	if err := DB.Create(&users).Error; err != nil {
+		log.Printf("Failed to seed users: %v\n", err)
+		return
 	}
-	log.Println("Database users seeding checked")
+	log.Printf("Seeded %d users\n", len(users))
+}
+
+func seedCategories() {
+	var count int64
+	if err := DB.Model(&models.Category{}).Count(&count).Error; err != nil {
+		log.Printf("Failed to count categories: %v\n", err)
+		return
+	}
+	if count > 0 {
+		log.Println("Categories already seeded")
+		return
+	}
 
 	categories := []models.Category{
 		{Name: "NASIONAL", Slug: "nasional"},
@@ -206,16 +222,11 @@ func SeedDatabase() {
 		{Name: "KESEHATAN", Slug: "kesehatan"},
 	}
 
-	for _, cat := range categories {
-		var count int64
-		DB.Model(&models.Category{}).Where("slug = ?", cat.Slug).Count(&count)
-		if count == 0 {
-			if err := DB.Create(&cat).Error; err != nil {
-				log.Printf("Failed to seed category %s: %v\n", cat.Name, err)
-			}
-		}
+	if err := DB.Create(&categories).Error; err != nil {
+		log.Printf("Failed to seed categories: %v\n", err)
+		return
 	}
-	log.Println("Database categories seeding checked")
+	log.Printf("Seeded %d categories\n", len(categories))
 }
 
 func SeedWilayah() {
